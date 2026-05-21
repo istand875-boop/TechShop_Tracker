@@ -54,6 +54,28 @@
     const today = () => new Date().toISOString().split("T")[0];
     const uid = () => Date.now() + Math.random();
 
+    /* ─── WhatsApp Helper ─── */
+    const sendWhatsAppMessage = (phone, message) => {
+      if (!phone) { alert("No WhatsApp number available"); return; }
+      const cleanPhone = phone.replace(/\D/g, '');
+      const encoded = encodeURIComponent(message);
+      window.open(`https://wa.me/${cleanPhone}?text=${encoded}`, '_blank');
+    };
+
+    /* ─── Photo Storage Helper ─── */
+    const getPhotoKey = (customerId) => `photos_${customerId}`;
+    const savePhoto = (customerId, base64) => {
+      try {
+        const existing = JSON.parse(localStorage.getItem(getPhotoKey(customerId)) || "[]");
+        existing.push({ id: uid(), data: base64, date: today() });
+        localStorage.setItem(getPhotoKey(customerId), JSON.stringify(existing));
+        return existing;
+      } catch { return []; }
+    };
+    const loadPhotos = (customerId) => {
+      try { return JSON.parse(localStorage.getItem(getPhotoKey(customerId)) || "[]"); } catch { return []; }
+    };
+
     /* ─── Shared UI atoms ─── */
     const GoldDot = () => (
       <span style={{ display:"inline-block", width:8, height:8, borderRadius:"50%", background:GOLD, marginRight:6 }} />
@@ -218,6 +240,147 @@
           <div style={{ fontSize:30, fontWeight:800, color:accent, lineHeight:1, marginTop:4 }}>{value}</div>
           {sub && <div style={{ fontSize:12, color:"rgba(255,255,255,0.4)", marginTop:2 }}>{sub}</div>}
         </Card>
+      );
+    }
+
+    /* ─── Photo Capture Component ─── */
+    function PhotoCapture({ customerId, onPhotoAdded }) {
+      const fileInputRef = useRef(null);
+      const videoRef = useRef(null);
+      const canvasRef = useRef(null);
+      const [showCamera, setShowCamera] = useState(false);
+      const [cameraActive, setCameraActive] = useState(false);
+
+      const startCamera = async () => {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+          if (videoRef.current) {
+            videoRef.current.srcObject = stream;
+            setCameraActive(true);
+          }
+        } catch (err) {
+          alert("Camera access denied. Please use file upload instead.");
+        }
+      };
+
+      const capturePhoto = () => {
+        if (canvasRef.current && videoRef.current) {
+          const context = canvasRef.current.getContext('2d');
+          context.drawImage(videoRef.current, 0, 0, canvasRef.current.width, canvasRef.current.height);
+          const base64 = canvasRef.current.toDataURL('image/jpeg', 0.8);
+          savePhoto(customerId, base64);
+          stopCamera();
+          onPhotoAdded();
+        }
+      };
+
+      const stopCamera = () => {
+        if (videoRef.current && videoRef.current.srcObject) {
+          videoRef.current.srcObject.getTracks().forEach(track => track.stop());
+          setCameraActive(false);
+        }
+      };
+
+      const handleFileSelect = (e) => {
+        const file = e.target.files?.[0];
+        if (file) {
+          const reader = new FileReader();
+          reader.onload = (event) => {
+            savePhoto(customerId, event.target.result);
+            onPhotoAdded();
+          };
+          reader.readAsDataURL(file);
+        }
+      };
+
+      return (
+        <div>
+          {!showCamera ? (
+            <div style={{ display:"flex", gap:8 }}>
+              <Btn variant="success" small onClick={() => setShowCamera(true)} icon="📷">Take Photo</Btn>
+              <Btn variant="ghost" small onClick={() => fileInputRef.current?.click()} icon="📁">Upload Photo</Btn>
+              <input ref={fileInputRef} type="file" accept="image/*" onChange={handleFileSelect} style={{ display:"none" }} />
+            </div>
+          ) : (
+            <Card style={{ padding:"16px" }}>
+              <div style={{ marginBottom:12, fontSize:13, fontWeight:600, color:"rgba(255,255,255,0.7)" }}>📷 Capture Device Photo</div>
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                style={{ width:"100%", borderRadius:8, marginBottom:12, maxHeight:400, objectFit:"cover", background:NAVY3 }}
+              />
+              <canvas ref={canvasRef} width={400} height={300} style={{ display:"none" }} />
+              <div style={{ display:"flex", gap:8 }}>
+                <Btn variant="success" onClick={capturePhoto} icon="✓" style={{ flex:1 }}>Capture</Btn>
+                <Btn variant="ghost" onClick={() => { stopCamera(); setShowCamera(false); }} icon="✕" style={{ flex:1 }}>Cancel</Btn>
+              </div>
+            </Card>
+          )}
+          {showCamera && !cameraActive && <div style={{ marginTop:8, padding:"8px 12px", background:"rgba(255,165,0,0.15)", borderRadius:6, fontSize:12, color:"#FFA500" }}>📹 Starting camera...</div>}
+          {cameraActive && !showCamera && <div style={{ marginTop:8 }}>Camera ready</div>}
+        </div>
+      );
+    }
+
+    /* ─── Photo Gallery Component ─── */
+    function PhotoGallery({ customerId, refreshTrigger }) {
+      const [photos, setPhotos] = useState(() => loadPhotos(customerId));
+      const [selectedPhoto, setSelectedPhoto] = useState(null);
+
+      useEffect(() => {
+        setPhotos(loadPhotos(customerId));
+      }, [customerId, refreshTrigger]);
+
+      if (photos.length === 0) {
+        return <div style={{ fontSize:13, color:"rgba(255,255,255,0.35)", fontStyle:"italic" }}>No photos yet</div>;
+      }
+
+      return (
+        <div>
+          <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(100px,1fr))", gap:8, marginBottom:12 }}>
+            {photos.map(photo => (
+              <div
+                key={photo.id}
+                onClick={() => setSelectedPhoto(photo)}
+                style={{
+                  width:"100%", aspectRatio:"1", borderRadius:8, border:`1px solid ${BORDER}`,
+                  overflow:"hidden", cursor:"pointer", transition:"transform 0.2s",
+                }}
+                onMouseEnter={e => e.currentTarget.style.transform = "scale(1.05)"}
+                onMouseLeave={e => e.currentTarget.style.transform = "scale(1)"}
+              >
+                <img src={photo.data} alt="Device" style={{ width:"100%", height:"100%", objectFit:"cover" }} />
+              </div>
+            ))}
+          </div>
+
+          {selectedPhoto && (
+            <div
+              onClick={() => setSelectedPhoto(null)}
+              style={{
+                position:"fixed", inset:0, background:"rgba(0,0,0,0.8)", zIndex:1000,
+                display:"flex", alignItems:"center", justifyContent:"center", padding:"16px",
+              }}
+            >
+              <div
+                onClick={e => e.stopPropagation()}
+                style={{
+                  background:NAVY2, borderRadius:12, padding:"16px", maxWidth:"90vw", maxHeight:"90vh",
+                  display:"flex", flexDirection:"column", gap:12,
+                }}
+              >
+                <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}>
+                  <span style={{ fontSize:12, color:"rgba(255,255,255,0.5)" }}>📷 {selectedPhoto.date}</span>
+                  <button onClick={() => setSelectedPhoto(null)} style={{
+                    background:"none", border:"none", color:GOLD, fontSize:20, cursor:"pointer",
+                  }}>✕</button>
+                </div>
+                <img src={selectedPhoto.data} alt="Device" style={{ maxWidth:"100%", maxHeight:"70vh", borderRadius:8 }} />
+              </div>
+            </div>
+          )}
+        </div>
       );
     }
 
@@ -535,6 +698,7 @@
       const [filter, setFilter] = useState("All");
       const [editId, setEditId] = useState(null);
       const [editData, setEditData] = useState(null);
+      const [photoRefresh, setPhotoRefresh] = useState(0);
 
       const filtered = customers.filter(c =>
         (filter === "All" || c.status === filter) &&
@@ -544,6 +708,7 @@
       const handleEditStart = (c) => {
         setEditId(c.id);
         setEditData({ ...c });
+        setPhotoRefresh(0);
       };
 
       const handleSaveEdit = () => {
@@ -553,6 +718,68 @@
           setEditData(null);
         }
       };
+
+      if (editId && editData) {
+        return (
+          <div style={{ padding:"28px 28px 48px", maxWidth:700 }}>
+            <div style={{ marginBottom:28 }}>
+              <div style={{ fontSize:12, color:GOLD, fontWeight:600, letterSpacing:1, textTransform:"uppercase", marginBottom:6 }}>
+                <GoldDot />Customer Details
+              </div>
+              <h1 style={{ fontSize:24, fontWeight:900, color:"#fff", margin:0 }}>Edit Job: {editData.name}</h1>
+              <p style={{ color:"rgba(255,255,255,0.4)", fontSize:14, marginTop:6 }}>Update repair information and photos</p>
+            </div>
+
+            <div style={{ display:"flex", flexDirection:"column", gap:20 }}>
+              {/* Edit Form */}
+              <div style={{ display:"flex", flexDirection:"column", gap:16 }}>
+                <Input label="Customer Name" value={editData.name} onChange={e => setEditData({...editData, name: e.target.value})} />
+                <Input label="WhatsApp Number" value={editData.whatsapp} onChange={e => setEditData({...editData, whatsapp: e.target.value})} />
+                <Select label="Device Type" value={editData.device} onChange={e => setEditData({...editData, device: e.target.value})}>
+                  {DEVICES.map(d => <option key={d} value={d}>{d}</option>)}
+                </Select>
+                <Select label="Status" value={editData.status} onChange={e => setEditData({...editData, status: e.target.value})}>
+                  {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
+                </Select>
+                <Textarea label="Problem Description" value={editData.problem} onChange={e => setEditData({...editData, problem: e.target.value})} />
+                <Input label="Cost (FCFA)" type="number" value={editData.cost} onChange={e => setEditData({...editData, cost: parseFloat(e.target.value) || 0})} />
+              </div>
+
+              {/* WhatsApp & Action Buttons */}
+              <Card style={{ padding:"16px", background:"rgba(37,211,102,0.08)", border:`1px solid rgba(37,211,102,0.2)` }}>
+                <div style={{ marginBottom:12, fontSize:13, fontWeight:600, color:"#fff" }}>📱 Customer Communication</div>
+                <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
+                  <Btn
+                    variant="whatsapp"
+                    onClick={() => sendWhatsAppMessage(editData.whatsapp, `Hi ${editData.name}, your ${editData.device} repair (${editData.problem}) is currently ${editData.status.toLowerCase()}. Cost: ${fmt(editData.cost)} FCFA. Thank you!`)}
+                    icon="💬"
+                  >
+                    Send WhatsApp Update
+                  </Btn>
+                </div>
+              </Card>
+
+              {/* Photo Capture Section */}
+              <Card>
+                <div style={{ marginBottom:14, fontSize:13, fontWeight:600, color:"#fff" }}>📸 Device Photos</div>
+                <div style={{ marginBottom:16 }}>
+                  <PhotoCapture customerId={editId} onPhotoAdded={() => setPhotoRefresh(r => r + 1)} />
+                </div>
+                <div style={{ background:"rgba(255,255,255,0.02)", borderRadius:8, padding:"12px", borderTop:`1px solid ${BORDER}`, paddingTop:16, marginTop:16 }}>
+                  <div style={{ marginBottom:10, fontSize:12, fontWeight:600, color:"rgba(255,255,255,0.7)" }}>📷 Photo Gallery</div>
+                  <PhotoGallery customerId={editId} refreshTrigger={photoRefresh} />
+                </div>
+              </Card>
+
+              {/* Save & Cancel */}
+              <div style={{ display:"flex", gap:12 }}>
+                <Btn onClick={handleSaveEdit} icon="💾" style={{ flex:1, justifyContent:"center" }}>Save Changes</Btn>
+                <Btn variant="ghost" onClick={() => { setEditId(null); setEditData(null); }} style={{ flex:1, justifyContent:"center" }}>Cancel</Btn>
+              </div>
+            </div>
+          </div>
+        );
+      }
 
       return (
         <div style={{ padding:"28px 28px 48px" }}>
@@ -604,6 +831,7 @@
                     </div>
                     <div style={{ display:"flex", flexDirection:"column", gap:6 }}>
                       <Btn small variant="outline" onClick={() => handleEditStart(c)}>Edit</Btn>
+                      <Btn small variant="whatsapp" onClick={() => sendWhatsAppMessage(c.whatsapp, `Hi ${c.name}, your ${c.device} repair is on ${c.status}. Cost: ${fmt(c.cost)} FCFA. Thank you!`)} icon="💬">Message</Btn>
                       <Btn small variant="danger" onClick={() => onDelete(c.id)}>Delete</Btn>
                     </div>
                   </div>
